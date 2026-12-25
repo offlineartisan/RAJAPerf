@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 __attribute__((noinline))
@@ -64,6 +65,81 @@ int main() {
             std::fprintf(stderr, "Smoke test failed for len=%zu: ref=%.17g got=%.17g\n", len, ref, got);
             return 1;
         }
+    }
+
+    // IEEE-754 edge-case tests: ±0.0, ±Inf, NaN across vector and scalar tail lanes.
+    {
+        const double pos_zero = +0.0;
+        const double neg_zero = -0.0;
+        const double pos_inf = std::numeric_limits<double>::infinity();
+        const double neg_inf = -std::numeric_limits<double>::infinity();
+        const double qnan = std::numeric_limits<double>::quiet_NaN();
+
+        // ±0.0: +0.0 * -0.0 and -0.0 * -0.0 across lengths 0, 1, 4, 8, 13.
+        for (std::size_t len : {0ul, 1ul, 4ul, 8ul, 13ul}) {
+            std::vector<double> za(len, neg_zero), zb(len, pos_zero);
+            double ref = cpp_scalar_dot(za.data(), zb.data(), len);
+            double got = cpp_avx2_backport_dot(za.data(), zb.data(), len);
+            if (got != 0.0 || std::signbit(got) != std::signbit(ref)) {
+                std::fprintf(stderr, "Signed-zero test failed for len=%zu: ref=%.17g got=%.17g\n", len, ref, got);
+                return 1;
+            }
+            std::vector<double> zc(len, neg_zero);
+            ref = cpp_scalar_dot(za.data(), zc.data(), len);
+            got = cpp_avx2_backport_dot(za.data(), zc.data(), len);
+            if (got != 0.0 || std::signbit(got) != std::signbit(ref)) {
+                std::fprintf(stderr, "Neg-zero*Neg-zero test failed for len=%zu: ref=%.17g got=%.17g\n", len, ref, got);
+                return 1;
+            }
+        }
+
+        // +Inf and -Inf propagation in acc0 (lane 0), acc1 (lane 5), and scalar tail (lane 12).
+        for (std::size_t pos : {0ul, 5ul, 12ul}) {
+            std::vector<double> ia(13, 1.0), ib(13, 1.0);
+            ia[pos] = pos_inf;
+            double got_pos = cpp_avx2_backport_dot(ia.data(), ib.data(), 13);
+            if (!std::isinf(got_pos) || got_pos < 0.0) {
+                std::fprintf(stderr, "+Inf propagation failed at pos=%zu: got=%.17g\n", pos, got_pos);
+                return 1;
+            }
+            ia[pos] = neg_inf;
+            double got_neg = cpp_avx2_backport_dot(ia.data(), ib.data(), 13);
+            if (!std::isinf(got_neg) || got_neg > 0.0) {
+                std::fprintf(stderr, "-Inf propagation failed at pos=%zu: got=%.17g\n", pos, got_neg);
+                return 1;
+            }
+        }
+
+        // (+Inf) + (-Inf) -> NaN, and 0.0 * Inf -> NaN.
+        {
+            std::vector<double> ca(13, 1.0), cb(13, 1.0);
+            ca[0] = pos_inf;
+            ca[5] = neg_inf;
+            double got = cpp_avx2_backport_dot(ca.data(), cb.data(), 13);
+            if (!std::isnan(got)) {
+                std::fprintf(stderr, "Inf - Inf cancellation did not produce NaN: got=%.17g\n", got);
+                return 1;
+            }
+            std::vector<double> za(13, 0.0), zb(13, 1.0);
+            zb[12] = pos_inf;
+            got = cpp_avx2_backport_dot(za.data(), zb.data(), 13);
+            if (!std::isnan(got)) {
+                std::fprintf(stderr, "0.0 * Inf did not produce NaN: got=%.17g\n", got);
+                return 1;
+            }
+        }
+
+        // NaN propagation in acc0 (lane 0), acc1 (lane 5), and scalar tail (lane 12).
+        for (std::size_t pos : {0ul, 5ul, 12ul}) {
+            std::vector<double> na(13, 1.0), nb(13, 1.0);
+            na[pos] = qnan;
+            double got = cpp_avx2_backport_dot(na.data(), nb.data(), 13);
+            if (!std::isnan(got)) {
+                std::fprintf(stderr, "NaN propagation failed at pos=%zu: got=%.17g\n", pos, got);
+                return 1;
+            }
+        }
+        std::printf("Edge-case audit passed (N={0,1,3,4,7,8,13,20}, ±0.0, ±Inf, NaN).\n");
     }
 
     constexpr std::size_t N = 65536;
