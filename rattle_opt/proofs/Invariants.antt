@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.rajaperf_dot_opt.crate.given use rajaperf_stream_dot_f64-given
+
+abbrev pub rajaperf_stream_dot_f64 {𝓁} : rajaperf_stream_dot_f64-given {𝓁, _}
+rajaperf_stream_dot_f64 = record {
+  loop-i8 = λ now. now.i8 ≤ now.n;
+  loop-i8-measure = λ now. now.n - now.i8;
+  loop-i4 = λ now. now.i4 ≤ now.n;
+  loop-i4-measure = λ now. now.n - now.i4;
+  loop-it = λ now. now.it ≤ now.n;
+  loop-it-measure = λ now. now.n - now.it;
+}

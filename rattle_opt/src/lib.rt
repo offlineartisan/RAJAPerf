@@ -1,0 +1,63 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified AVX2+FMA `f64x4` dot product kernel for RAJAPerf STREAM_DOT,
+//! built directly on `@rattle_dsp_proofs//dsp_core` proved building blocks.
+
+use core::simd::prelude::*;
+
+/// 2x-unrolled 4-wide AVX2+FMA `f64` dot product `sum(a[i] * b[i])` + 4-wide cleanup + scalar tail (`extern "C"` bridge).
+#[unsafe(no_mangle)]
+pub extern "C" fn rajaperf_stream_dot_f64(a: &[f64], b: &[f64]) -> f64
+    requires { length a.now ≡ length b.now }
+{
+    let n = a.len();
+    let mut acc0 = f64x4::splat(0.0f64);
+    let mut acc1 = f64x4::splat(0.0f64);
+    let mut i8: usize = 0;
+    while i8 + 8 <= n {
+        let va0 = f64x4::from_slice(&a[i8..i8 + 4]);
+        let vb0 = f64x4::from_slice(&b[i8..i8 + 4]);
+        let va1 = f64x4::from_slice(&a[i8 + 4..i8 + 8]);
+        let vb1 = f64x4::from_slice(&b[i8 + 4..i8 + 8]);
+        acc0 = dsp_core::fir_mac_f64x4(acc0, va0, vb0);
+        acc1 = dsp_core::fir_mac_f64x4(acc1, va1, vb1);
+        i8 += 8;
+    }
+    let mut acc = acc0 + acc1;
+    let mut i4: usize = i8;
+    while i4 + 4 <= n {
+        let va = f64x4::from_slice(&a[i4..i4 + 4]);
+        let vb = f64x4::from_slice(&b[i4..i4 + 4]);
+        acc = dsp_core::fir_mac_f64x4(acc, va, vb);
+        i4 += 4;
+    }
+    let lanes = acc.to_array();
+    let s01 = dsp_core::add64(lanes[0], lanes[1]);
+    let s23 = dsp_core::add64(lanes[2], lanes[3]);
+    let mut sum = dsp_core::add64(s01, s23);
+    let mut it: usize = i4;
+    while it < n {
+        sum = dsp_core::fir_mac64(sum, a[it], b[it]);
+        it += 1;
+    }
+    sum
+}
+
+#[test]
+fn test_rajaperf_dot_opt_smoke()
+    panics_only_if { ⊤ }
+{
+    let a: [f64; 20] = [
+        1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
+        11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
+    ];
+    let b: [f64; 20] = [
+        20.0, 19.0, 18.0, 17.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0,
+        10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0,
+    ];
+    let res20 = rajaperf_stream_dot_f64(&a, &b);
+    assert_eq!(res20, 1540.0f64);
+    let res13 = rajaperf_stream_dot_f64(&a[..13], &b[..13]);
+    assert_eq!(res13, 1092.0f64);
+}

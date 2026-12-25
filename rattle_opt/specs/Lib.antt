@@ -1,0 +1,3 @@
+-- Specs for RAJAPerf STREAM_DOT kernel, reusing dsp_core's proved building blocks.
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64
